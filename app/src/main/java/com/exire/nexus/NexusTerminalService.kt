@@ -43,9 +43,9 @@ class NexusTerminalService : Service() {
         }
         val stopIntent = Intent(this, NexusTerminalService::class.java).setAction(ACTION_STOP)
         val stopPending = PendingIntent.getService(this, 10, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
+        val builder = Notification.Builder(this, CHANNEL_ID)
         val notification = builder
-            .setSmallIcon(android.R.drawable.stat_sys_terminal)
+            .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentTitle("NEXUS terminal is active")
             .setContentText("Persistent shell running in the background")
             .setOngoing(true)
