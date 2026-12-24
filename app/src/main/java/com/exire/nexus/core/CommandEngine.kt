@@ -66,7 +66,7 @@ class CommandEngine(private val context: Context) {
             val writer = shellInput ?: return "ERROR: shell session unavailable"
             writer.write(command)
             writer.newLine()
-            writer.write("printf '\\n%s|%s|%s\\n' '$marker' \\"\\$?\\" \\"\\$PWD\\"")
+            writer.write("printf '\\n%s|%s|%s\\n' '$marker' \$? \$PWD")
             writer.newLine()
             writer.flush()
 
@@ -202,6 +202,6 @@ class CommandEngine(private val context: Context) {
 
     companion object {
         private const val MAX_OUTPUT = 65536
-        private const val END_OF_STREAM = "\\u0000NEXUS_EOF"
+        private const val END_OF_STREAM = "__NEXUS_END_OF_STREAM__"
     }
 }
