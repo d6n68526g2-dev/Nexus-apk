@@ -1,8 +1,17 @@
 package com.exire.nexus
 
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -20,8 +29,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.exire.nexus.core.CommandEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,34 +40,88 @@ private val Panel = Color(0xFF12101B)
 private val Purple = Color(0xFF9B6DFF)
 private val Muted = Color(0xFF928BA5)
 private val White = Color(0xFFF4F0FF)
+private val Green = Color(0xFF65E6A2)
 
 class MainActivity : ComponentActivity() {
-    private lateinit var shell: CommandEngine
+    private var terminalService by mutableStateOf<NexusTerminalService?>(null)
+    private var bound = false
 
-    override fun onDestroy() {
-        if (::shell.isInitialized) shell.close()
-        super.onDestroy()
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        startTerminalService()
+    }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            terminalService = (binder as? NexusTerminalService.LocalBinder)?.getService()
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { terminalService = null }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        shell = CommandEngine(this)
         setContent {
-            NexusApp(shell) { input, onResult ->
-                lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) { shell.execute(input) }
-                    onResult(result)
+            NexusApp(
+                service = terminalService,
+                startBackground = { requestAndStartService() },
+                runCommand = { input, onResult ->
+                    lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            terminalService?.execute(input) ?: "ERROR: terminal service is not connected"
+                        }
+                        onResult(result)
+                    }
+                },
+                runProject = { name, onResult ->
+                    lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            terminalService?.runProject(name) ?: "ERROR: terminal service is not connected"
+                        }
+                        onResult(result)
+                    }
                 }
-            }
+            )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        bound = bindService(Intent(this, NexusTerminalService::class.java), connection, Context.BIND_AUTO_CREATE)
+    }
+
+    override fun onStop() {
+        if (bound) {
+            unbindService(connection)
+            bound = false
+            terminalService = null
+        }
+        super.onStop()
+    }
+
+    private fun requestAndStartService() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else startTerminalService()
+    }
+
+    private fun startTerminalService() {
+        val intent = Intent(this, NexusTerminalService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ContextCompat.startForegroundService(this, intent)
+        else startService(intent)
     }
 }
 
 @Composable
-private fun NexusApp(shell: CommandEngine, runCommand: (String, (String) -> Unit) -> Unit) {
+private fun NexusApp(
+    service: NexusTerminalService?,
+    startBackground: () -> Unit,
+    runCommand: (String, (String) -> Unit) -> Unit,
+    runProject: (String, (String) -> Unit) -> Unit
+) {
     var selected by remember { mutableStateOf("COMMAND") }
     var command by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
+    var refreshKey by remember { mutableIntStateOf(0) }
     val lines = remember { mutableStateListOf(
         "NEXUS SHELL // local Android environment",
         "Connected to /system/bin/sh",
@@ -66,33 +129,42 @@ private fun NexusApp(shell: CommandEngine, runCommand: (String, (String) -> Unit
         "Type 'help' for diagnostics and shell shortcuts."
     ) }
     val terminalState = rememberLazyListState()
+    var networkText by remember { mutableStateOf("Loading network diagnostics…") }
+    var systemText by remember { mutableStateOf("Loading device diagnostics…") }
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) terminalState.animateScrollToItem(lines.lastIndex) }
+    LaunchedEffect(selected, service, refreshKey) {
+        if (service != null && selected == "NETWORK") networkText = withContext(Dispatchers.IO) { service.networkDetails() }
+        if (service != null && selected == "SYSTEM") systemText = withContext(Dispatchers.IO) { service.systemSnapshot() }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(background = Bg, surface = Panel, primary = Purple)) {
-        Column(Modifier.fillMaxSize().background(Bg).padding(18.dp)) {
+        Column(Modifier.fillMaxSize().background(Bg).padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("NEXUS", color = White, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-                    Text("MOBILE CYBERDECK  /  CORE 0.2.0", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                    Text("MOBILE CYBERDECK  /  CORE 0.3.0", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                 }
-                Text(if (running) "● EXECUTING" else "● SHELL READY", color = if (running) Color(0xFFFFC66D) else Color(0xFF65E6A2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(if (service != null) "● SERVICE READY" else "● SERVICE OFFLINE", color = if (service != null) Green else Color(0xFFFFC66D), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("BACKGROUND", color = Muted, fontSize = 8.sp)
+                }
             }
-            Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("COMMAND", "NETWORK", "FORGE", "SYSTEM").forEach { item ->
                     Box(Modifier.weight(1f).background(if (selected == item) Purple.copy(alpha = .22f) else Panel, RoundedCornerShape(9.dp)).clickable { selected = item }.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
                         Text(item, color = if (selected == item) White else Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             when (selected) {
                 "COMMAND" -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("ANDROID SHELL  /  APP SANDBOX", color = Purple, fontSize = 10.sp, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
                         Text("CLEAR", color = Muted, fontSize = 9.sp, modifier = Modifier.clickable { lines.clear() }.padding(4.dp))
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     LazyColumn(state = terminalState, modifier = Modifier.weight(1f).fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         items(lines) { line ->
                             Text(line, color = when {
@@ -103,49 +175,123 @@ private fun NexusApp(shell: CommandEngine, runCommand: (String, (String) -> Unit
                             }, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp)
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(10.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("›", color = Purple, fontSize = 20.sp)
                         Spacer(Modifier.width(8.dp))
-                        BasicTextField(
-                            value = command,
-                            onValueChange = { command = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
+                        BasicTextField(value = command, onValueChange = { command = it }, modifier = Modifier.weight(1f), singleLine = true,
                             textStyle = androidx.compose.ui.text.TextStyle(color = White, fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-                            decorationBox = { inner -> if (command.isEmpty()) Text("run Android shell command...", color = Muted, fontSize = 12.sp); inner() }
-                        )
-                        Text(if (running) "..." else "RUN", color = if (running) Muted else Purple, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.clickable(enabled = !running) {
-                            val input = command.trim()
-                            if (input.isNotEmpty()) {
-                                lines.add("$ ${shell.promptPath} $input")
-                                command = ""
-                                running = true
-                                runCommand(input) { output ->
-                                    if (output == "__CLEAR__") lines.clear()
-                                    else if (output.isNotEmpty()) lines.addAll(output.lines())
-                                    running = false
+                            decorationBox = { inner -> if (command.isEmpty()) Text("run Android shell command...", color = Muted, fontSize = 12.sp); inner() })
+                        Text(if (running) "..." else "RUN", color = if (running) Muted else Purple, fontWeight = FontWeight.Bold, fontSize = 10.sp,
+                            modifier = Modifier.clickable(enabled = !running) {
+                                val input = command.trim()
+                                if (input.isNotEmpty()) {
+                                    lines.add("$ ${service?.promptPath() ?: "/"} $input")
+                                    command = ""
+                                    running = true
+                                    runCommand(input) { output ->
+                                        if (output == "__CLEAR__") lines.clear()
+                                        else if (output.isNotEmpty()) lines.addAll(output.lines())
+                                        running = false
+                                    }
                                 }
-                            }
-                        }.padding(start = 12.dp))
+                            }.padding(start = 12.dp))
                     }
-                    Text("PERSISTENT SHELL  ·  env + directory persist  ·  12s timeout  ·  64 KB cap", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text("Persistent shell · use KEEP ALIVE to continue after leaving the app", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 5.dp))
+                    Spacer(Modifier.height(7.dp))
+                    ActionButton(if (service == null) "START BACKGROUND TERMINAL" else "BACKGROUND SERVICE CONNECTED", startBackground, enabled = service == null)
                 }
-                "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Run 'network', 'ip addr' or 'ip route' in COMMAND. Android may restrict access to some interface and radio details.", Modifier.weight(1f))
-                "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.\n\nLua runtime integration is a next milestone.", Modifier.weight(1f))
-                else -> ModulePanel("SYSTEM STATUS", "Run 'device', 'memory', 'battery', 'storage', 'cpu' or 'props' in COMMAND for live device information.", Modifier.weight(1f))
+                "NETWORK" -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("NETWORK INTELLIGENCE", color = Purple, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                        Text("REFRESH", color = Purple, fontSize = 10.sp, modifier = Modifier.clickable { refreshKey++ }.padding(6.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    InfoPanel(networkText, Modifier.weight(1f))
+                    Text("More probes: ping, ip addr, ip route and nslookup from COMMAND. Android may limit interface visibility.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+                "FORGE" -> ForgeWorkspace(service, runProject)
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("DEVICE / SYSTEM MONITOR", color = Purple, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                        Text("REFRESH", color = Purple, fontSize = 10.sp, modifier = Modifier.clickable { refreshKey++ }.padding(6.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    InfoPanel(systemText, Modifier.weight(1f))
+                }
             }
-            Spacer(Modifier.height(12.dp))
-            Text("NEXUS // EXIRE LABS                                      BUILD 0002", color = Muted, fontSize = 8.sp, letterSpacing = .7.sp)
+            Spacer(Modifier.height(9.dp))
+            Text("NEXUS // EXIRE LABS                                      BUILD 0003", color = Muted, fontSize = 8.sp, letterSpacing = .7.sp)
         }
     }
 }
 
 @Composable
-private fun ModulePanel(title: String, body: String, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(16.dp)) {
-        Text(title, color = Purple, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        Spacer(Modifier.height(12.dp))
-        Text(body, color = White, fontSize = 13.sp, lineHeight = 21.sp)
+private fun ForgeWorkspace(service: NexusTerminalService?, runProject: (String, (String) -> Unit) -> Unit) {
+    var files by remember { mutableStateOf(emptyList<String>()) }
+    var fileName by remember { mutableStateOf("main.sh") }
+    var code by remember { mutableStateOf("#!/system/bin/sh\necho \"Hello from NEXUS FORGE\"\nuname -a\n") }
+    var status by remember { mutableStateOf("Scripts are stored privately inside NEXUS/projects.") }
+    var output by remember { mutableStateOf("") }
+    var running by remember { mutableStateOf(false) }
+    fun reload() { files = service?.listProjectFiles().orEmpty() }
+    LaunchedEffect(service) { reload() }
+
+    Column(Modifier.fillMaxSize()) {
+        Text("FORGE // SCRIPT WORKSPACE", color = Purple, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(7.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(value = fileName, onValueChange = { fileName = it }, modifier = Modifier.weight(1f).background(Panel, RoundedCornerShape(8.dp)).padding(10.dp),
+                singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = White, fontSize = 12.sp, fontFamily = FontFamily.Monospace))
+            Text("NEW", color = Purple, fontSize = 10.sp, modifier = Modifier.clickable { fileName = "script_${files.size + 1}.sh"; code = "#!/system/bin/sh\n" }.padding(8.dp))
+            Text("SAVE", color = Green, fontSize = 10.sp, modifier = Modifier.clickable {
+                status = service?.saveProject(fileName, code) ?: "Terminal service unavailable"
+                reload()
+            }.padding(8.dp))
+            Text(if (running) "..." else "RUN", color = Purple, fontSize = 10.sp, modifier = Modifier.clickable(enabled = !running) {
+                status = service?.saveProject(fileName, code) ?: "Terminal service unavailable"
+                running = true
+                runProject(fileName) { result -> output = result; running = false }
+            }.padding(8.dp))
+        }
+        Spacer(Modifier.height(7.dp))
+        Text("PROJECT FILES", color = Muted, fontSize = 9.sp)
+        Row(Modifier.fillMaxWidth().heightIn(max = 42.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            files.forEach { name ->
+                Text(name, color = if (name == fileName) White else Muted, fontSize = 10.sp,
+                    modifier = Modifier.background(Panel, RoundedCornerShape(6.dp)).clickable {
+                        fileName = name
+                        code = service?.readProject(name).orEmpty()
+                        status = "Opened $name"
+                    }.padding(7.dp))
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        BasicTextField(value = code, onValueChange = { code = it }, modifier = Modifier.weight(1f).fillMaxWidth().background(Panel, RoundedCornerShape(10.dp)).padding(12.dp),
+            textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFFD9D0F5), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 17.sp))
+        Text(status, color = Muted, fontSize = 9.sp, modifier = Modifier.padding(top = 6.dp))
+        if (output.isNotEmpty()) {
+            Text("RUN OUTPUT", color = Purple, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp))
+            Text(output.take(1800), color = White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 90.dp).background(Panel, RoundedCornerShape(8.dp)).padding(8.dp))
+        }
+        Text("Shell scripts run as the NEXUS app UID — not root. No Lua runtime yet.", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 5.dp))
+    }
+}
+
+@Composable
+private fun InfoPanel(text: String, modifier: Modifier = Modifier) {
+    LazyColumn(modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp)) {
+        item {
+            Text(text, color = White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 16.sp)
+        }
+    }
+}
+
+@Composable
+private fun ActionButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Box(Modifier.fillMaxWidth().background(if (enabled) Purple.copy(alpha = .22f) else Panel, RoundedCornerShape(9.dp))
+        .clickable(enabled = enabled, onClick = onClick).padding(12.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = if (enabled) White else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
