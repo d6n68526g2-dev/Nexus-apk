@@ -81,9 +81,9 @@ private fun NexusApp(engine: CommandEngine) {
                         }.padding(start = 12.dp))
                     }
                 }
-                "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Live transport diagnostics are available through the terminal command: network.\n\nNEXUS only inspects the device's current connection. It does not scan networks without explicit implementation and permission.")
-                "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.\n\nLua runtime integration is a next milestone.")
-                else -> ModulePanel("SYSTEM STATUS", "Use terminal commands:\n\ndevice  — device and Android build info\nstorage — data partition capacity\nnetwork — active network transport")
+                "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Live transport diagnostics are available through the terminal command: network.\n\nNEXUS only inspects the device's current connection. It does not scan networks without explicit implementation and permission.", Modifier.weight(1f))
+                "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.\n\nLua runtime integration is a next milestone.", Modifier.weight(1f))
+                else -> ModulePanel("SYSTEM STATUS", "Use terminal commands:\n\ndevice  — device and Android build info\nstorage — data partition capacity\nnetwork — active network transport", Modifier.weight(1f))
             }
             Spacer(Modifier.height(12.dp))
             Text("NEXUS // EXIRE LABS                                      BUILD 0001", color = Muted, fontSize = 8.sp, letterSpacing = .7.sp)
@@ -92,8 +92,8 @@ private fun NexusApp(engine: CommandEngine) {
 }
 
 @Composable
-private fun ModulePanel(title: String, body: String) {
-    Column(Modifier.fillMaxWidth().weight(1f).background(Panel, RoundedCornerShape(12.dp)).padding(16.dp)) {
+private fun ModulePanel(title: String, body: String, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(16.dp)) {
         Text(title, color = Purple, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         Spacer(Modifier.height(12.dp))
         Text(body, color = White, fontSize = 13.sp, lineHeight = 21.sp)
