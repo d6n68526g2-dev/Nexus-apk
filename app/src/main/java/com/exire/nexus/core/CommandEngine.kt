@@ -222,7 +222,7 @@ class CommandEngine(private val context: Context) {
         } ?: listOf("Unknown")
         val addresses = props?.linkAddresses?.map { it.address.hostAddress }?.joinToString("\\n  ") ?: "Unavailable"
         val dns = props?.dnsServers?.mapNotNull { it.hostAddress }?.joinToString("\\n  ") ?: "Unavailable"
-        val gateway = props?.routes?.firstOrNull { it.isDefault }?.gateway?.hostAddress ?: "Unavailable"
+        val gateway = props?.routes?.firstOrNull { it.destination.prefixLength == 0 }?.gateway?.hostAddress ?: "Unavailable"
         return buildString {
             append("NETWORK INTELLIGENCE\\n")
             append("Connected: ${if (caps != null) "yes" else "unknown"}\\n")
