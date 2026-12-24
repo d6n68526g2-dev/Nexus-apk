@@ -199,7 +199,7 @@ private fun NexusApp(
                     }
                     Text("Persistent shell · use KEEP ALIVE to continue after leaving the app", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 5.dp))
                     Spacer(Modifier.height(7.dp))
-                    ActionButton(if (service == null) "START BACKGROUND TERMINAL" else "BACKGROUND SERVICE CONNECTED", startBackground, enabled = service == null)
+                    ActionButton(if (service?.isForegroundActive == true) "BACKGROUND SERVICE ACTIVE" else "KEEP TERMINAL ALIVE", startBackground, enabled = service?.isForegroundActive != true)
                 }
                 "NETWORK" -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
