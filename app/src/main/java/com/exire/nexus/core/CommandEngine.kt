@@ -3,6 +3,7 @@ package com.exire.nexus.core
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.LinkProperties
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -198,6 +199,42 @@ class CommandEngine(private val context: Context) {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("Bluetooth")
         }.ifEmpty { listOf("Other") }
         return "NETWORK\\nConnected: yes\\nTransport: ${transports.joinToString()}\\nInternet capability: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}\\nValidated internet: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}\\nMetered: ${manager.isActiveNetworkMetered}"
+    }
+
+
+    fun systemSnapshot(): String = listOf(
+        deviceInfo(), cpuInfo(), memoryInfo(), batteryInfo(), storageInfo()
+    ).joinToString("\\n\\n")
+
+    fun networkDetails(): String {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = manager.activeNetwork ?: return "NETWORK\\nNo active network"
+        val caps = manager.getNetworkCapabilities(network)
+        val props: LinkProperties? = manager.getLinkProperties(network)
+        val transports = caps?.let {
+            buildList {
+                if (it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi-Fi")
+                if (it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("Cellular")
+                if (it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add("Ethernet")
+                if (it.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("VPN")
+                if (it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("Bluetooth")
+            }.ifEmpty { listOf("Other") }
+        } ?: listOf("Unknown")
+        val addresses = props?.linkAddresses?.map { it.address.hostAddress }?.joinToString("\\n  ") ?: "Unavailable"
+        val dns = props?.dnsServers?.mapNotNull { it.hostAddress }?.joinToString("\\n  ") ?: "Unavailable"
+        val gateway = props?.routes?.firstOrNull { it.isDefault }?.gateway?.hostAddress ?: "Unavailable"
+        return buildString {
+            append("NETWORK INTELLIGENCE\\n")
+            append("Connected: ${if (caps != null) "yes" else "unknown"}\\n")
+            append("Transport: ${transports.joinToString()}\\n")
+            append("Interface: ${props?.interfaceName ?: "Unavailable"}\\n")
+            append("Internet validated: ${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ?: false}\\n")
+            append("Metered: ${manager.isActiveNetworkMetered}\\n")
+            append("IP addresses:\\n  $addresses\\n")
+            append("Default gateway: $gateway\\n")
+            append("DNS servers:\\n  $dns\\n")
+            append("\\nUse COMMAND for ping, traceroute (if available), ip addr, ip route and nslookup.")
+        }
     }
 
     companion object {
