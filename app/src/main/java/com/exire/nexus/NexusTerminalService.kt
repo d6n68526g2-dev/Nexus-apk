@@ -9,6 +9,9 @@ import android.content.Intent
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.exire.nexus.core.CommandEngine
 import java.io.File
 
@@ -16,6 +19,8 @@ class NexusTerminalService : Service() {
     inner class LocalBinder : Binder() { fun getService() = this@NexusTerminalService }
     private val binder = LocalBinder()
     private lateinit var engine: CommandEngine
+    var isForegroundActive by mutableStateOf(false)
+        private set
     private val workspace: File by lazy { File(filesDir, "projects").apply { mkdirs() } }
 
     override fun onCreate() {
@@ -47,6 +52,7 @@ class NexusTerminalService : Service() {
             .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
             .build()
         startForeground(NOTIFICATION_ID, notification)
+        isForegroundActive = true
         return START_STICKY
     }
 
@@ -84,6 +90,7 @@ class NexusTerminalService : Service() {
     }
 
     override fun onDestroy() {
+        isForegroundActive = false
         if (::engine.isInitialized) engine.close()
         super.onDestroy()
     }
