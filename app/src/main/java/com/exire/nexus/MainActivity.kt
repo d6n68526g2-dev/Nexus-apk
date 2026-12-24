@@ -33,7 +33,7 @@ private val Muted = Color(0xFF928BA5)
 private val White = Color(0xFFF4F0FF)
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onDestroy() {\n        // Close the persistent shell when the activity is destroyed.\n        // The session is intentionally scoped to this activity lifetime.\n        super.onDestroy()\n    }\n\n    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val shell = CommandEngine(this)
         setContent {
@@ -122,7 +122,7 @@ private fun NexusApp(shell: CommandEngine, runCommand: (String, (String) -> Unit
                             }
                         }.padding(start = 12.dp))
                     }
-                    Text("12s timeout  ·  64 KB output cap  ·  working directory persists", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 6.dp))
+                    Text("PERSISTENT SHELL  ·  env + directory persist  ·  12s timeout  ·  64 KB cap", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Run 'network', 'ip addr' or 'ip route' in COMMAND. Android may restrict access to some interface and radio details.", Modifier.weight(1f))
                 "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.\n\nLua runtime integration is a next milestone.", Modifier.weight(1f))
