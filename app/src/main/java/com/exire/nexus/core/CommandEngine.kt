@@ -85,7 +85,7 @@ class CommandEngine(private val context: Context) {
                     }
                 if (line == END_OF_STREAM) {
                     stopShell()
-                    return (output.toString().trimEnd() + "\\n[shell exited; next command starts a new session]").trim()
+                    return (output.toString().trimEnd() + "\n[shell exited; next command starts a new session]").trim()
                 }
                 if (line.startsWith("$marker|")) {
                     val meta = line.removePrefix("$marker|")
@@ -94,15 +94,15 @@ class CommandEngine(private val context: Context) {
                     return buildString {
                         if (output.isNotEmpty()) append(output)
                         if (output.length >= MAX_OUTPUT) {
-                            if (isNotEmpty()) append('\\n')
+                            if (isNotEmpty()) append('\n')
                             append("[output truncated at 64 KB]")
                         }
-                        if (isNotEmpty()) append('\\n')
+                        if (isNotEmpty()) append('\n')
                         append("[exit $exitCode]")
                     }
                 }
                 if (output.length < MAX_OUTPUT) {
-                    if (output.isNotEmpty()) output.append('\\n')
+                    if (output.isNotEmpty()) output.append('\n')
                     output.append(line.take(MAX_OUTPUT - output.length))
                 }
             }
@@ -163,7 +163,7 @@ class CommandEngine(private val context: Context) {
     private fun memoryInfo(): String {
         val lines = File("/proc/meminfo").takeIf { it.canRead() }?.readLines().orEmpty()
         val selected = lines.filter { it.startsWith("MemTotal:") || it.startsWith("MemAvailable:") || it.startsWith("SwapTotal:") || it.startsWith("SwapFree:") }
-        return "MEMORY\\n" + selected.ifEmpty { listOf("Kernel memory statistics unavailable") }.joinToString("\\n")
+        return "MEMORY\\n" + selected.ifEmpty { listOf("Kernel memory statistics unavailable") }.joinToString("\n")
     }
 
     private fun batteryInfo(): String {
