@@ -132,9 +132,7 @@ private fun NexusApp(shell: CommandEngine, runCommand: (String, (String) -> Unit
                     Text("PERSISTENT SHELL  ·  env + directory persist  ·  12s timeout  ·  64 KB cap", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Run 'network', 'ip addr' or 'ip route' in COMMAND. Android may restrict access to some interface and radio details.", Modifier.weight(1f))
-                "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.
-
-Lua runtime integration is a next milestone.", Modifier.weight(1f))
+                "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.\n\nLua runtime integration is a next milestone.", Modifier.weight(1f))
                 else -> ModulePanel("SYSTEM STATUS", "Run 'device', 'memory', 'battery', 'storage', 'cpu' or 'props' in COMMAND for live device information.", Modifier.weight(1f))
             }
             Spacer(Modifier.height(12.dp))
