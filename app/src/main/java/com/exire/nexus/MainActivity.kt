@@ -33,9 +33,16 @@ private val Muted = Color(0xFF928BA5)
 private val White = Color(0xFFF4F0FF)
 
 class MainActivity : ComponentActivity() {
-    override fun onDestroy() {\n        // Close the persistent shell when the activity is destroyed.\n        // The session is intentionally scoped to this activity lifetime.\n        super.onDestroy()\n    }\n\n    override fun onCreate(savedInstanceState: Bundle?) {
+    private lateinit var shell: CommandEngine
+
+    override fun onDestroy() {
+        if (::shell.isInitialized) shell.close()
+        super.onDestroy()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val shell = CommandEngine(this)
+        shell = CommandEngine(this)
         setContent {
             NexusApp(shell) { input, onResult ->
                 lifecycleScope.launch {
@@ -125,7 +132,9 @@ private fun NexusApp(shell: CommandEngine, runCommand: (String, (String) -> Unit
                     Text("PERSISTENT SHELL  ·  env + directory persist  ·  12s timeout  ·  64 KB cap", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 6.dp))
                 }
                 "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Run 'network', 'ip addr' or 'ip route' in COMMAND. Android may restrict access to some interface and radio details.", Modifier.weight(1f))
-                "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.\n\nLua runtime integration is a next milestone.", Modifier.weight(1f))
+                "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.
+
+Lua runtime integration is a next milestone.", Modifier.weight(1f))
                 else -> ModulePanel("SYSTEM STATUS", "Run 'device', 'memory', 'battery', 'storage', 'cpu' or 'props' in COMMAND for live device information.", Modifier.weight(1f))
             }
             Spacer(Modifier.height(12.dp))
