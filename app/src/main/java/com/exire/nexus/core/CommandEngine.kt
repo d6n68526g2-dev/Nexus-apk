@@ -50,7 +50,16 @@ class CommandEngine(private val context: Context) {
                 process.destroyForcibly()
                 "ERROR: command timed out after 12 seconds"
             } else {
-                val bytes = outputFile.inputStream().use { it.readNBytes(65537) }
+                val bytes = outputFile.inputStream().use { stream ->
+                    val buffer = ByteArray(65537)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val read = stream.read(buffer, count, buffer.size - count)
+                        if (read < 0) break
+                        count += read
+                    }
+                    buffer.copyOf(count)
+                }
                 val truncated = bytes.size > 65536
                 val result = String(bytes.copyOf(minOf(bytes.size, 65536)), Charsets.UTF_8).trimEnd()
                 buildString {
