@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
@@ -19,7 +20,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import com.exire.nexus.core.CommandEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Bg = Color(0xFF08070D)
 private val Panel = Color(0xFF12101B)
@@ -30,24 +35,40 @@ private val White = Color(0xFFF4F0FF)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val engine = CommandEngine(this)
-        setContent { NexusApp(engine) }
+        val shell = CommandEngine(this)
+        setContent {
+            NexusApp(shell) { input, onResult ->
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { shell.execute(input) }
+                    onResult(result)
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun NexusApp(engine: CommandEngine) {
+private fun NexusApp(shell: CommandEngine, runCommand: (String, (String) -> Unit) -> Unit) {
     var selected by remember { mutableStateOf("COMMAND") }
     var command by remember { mutableStateOf("") }
-    val lines = remember { mutableStateListOf("NEXUS CORE // session initialized", "Type help to inspect available commands.") }
+    var running by remember { mutableStateOf(false) }
+    val lines = remember { mutableStateListOf(
+        "NEXUS SHELL // local Android environment",
+        "Connected to /system/bin/sh",
+        "Execution identity: NEXUS app sandbox (not root)",
+        "Type 'help' for diagnostics and shell shortcuts."
+    ) }
+    val terminalState = rememberLazyListState()
+    LaunchedEffect(lines.size) { if (lines.isNotEmpty()) terminalState.animateScrollToItem(lines.lastIndex) }
+
     MaterialTheme(colorScheme = darkColorScheme(background = Bg, surface = Panel, primary = Purple)) {
         Column(Modifier.fillMaxSize().background(Bg).padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("NEXUS", color = White, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-                    Text("MOBILE CYBERDECK  /  CORE 0.1.0", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                    Text("MOBILE CYBERDECK  /  CORE 0.2.0", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                 }
-                Text("● ONLINE", color = Color(0xFF65E6A2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(if (running) "● EXECUTING" else "● SHELL READY", color = if (running) Color(0xFFFFC66D) else Color(0xFF65E6A2), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -60,33 +81,55 @@ private fun NexusApp(engine: CommandEngine) {
             Spacer(Modifier.height(16.dp))
             when (selected) {
                 "COMMAND" -> {
-                    Text("TERMINAL  /  LOCAL COMMAND ENGINE", color = Purple, fontSize = 10.sp, letterSpacing = 1.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("ANDROID SHELL  /  APP SANDBOX", color = Purple, fontSize = 10.sp, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+                        Text("CLEAR", color = Muted, fontSize = 9.sp, modifier = Modifier.clickable { lines.clear() }.padding(4.dp))
+                    }
                     Spacer(Modifier.height(10.dp))
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(lines) { line -> Text(line, color = if (line.startsWith(">")) Purple else White, fontFamily = FontFamily.Monospace, fontSize = 11.sp) }
+                    LazyColumn(state = terminalState, modifier = Modifier.weight(1f).fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        items(lines) { line ->
+                            Text(line, color = when {
+                                line.startsWith("$ ") -> Purple
+                                line.startsWith("[exit ") -> Muted
+                                line.startsWith("ERROR:") -> Color(0xFFFF7777)
+                                else -> White
+                            }, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp)
+                        }
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(10.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("›", color = Purple, fontSize = 20.sp)
                         Spacer(Modifier.width(8.dp))
-                        BasicTextField(value = command, onValueChange = { command = it }, modifier = Modifier.weight(1f), singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = White, fontFamily = FontFamily.Monospace, fontSize = 12.sp), decorationBox = { inner -> if (command.isEmpty()) Text("enter command...", color = Muted, fontSize = 12.sp); inner() })
-                        Text("RUN", color = Purple, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.clickable {
-                            val input = command
-                            if (input.isNotBlank()) {
-                                lines.add("> $input")
-                                val output = engine.execute(input)
-                                if (output == "__CLEAR__") lines.clear() else lines.addAll(output.lines())
+                        BasicTextField(
+                            value = command,
+                            onValueChange = { command = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(color = White, fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                            decorationBox = { inner -> if (command.isEmpty()) Text("run Android shell command...", color = Muted, fontSize = 12.sp); inner() }
+                        )
+                        Text(if (running) "..." else "RUN", color = if (running) Muted else Purple, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.clickable(enabled = !running) {
+                            val input = command.trim()
+                            if (input.isNotEmpty()) {
+                                lines.add("$ ${shell.promptPath} $input")
                                 command = ""
+                                running = true
+                                runCommand(input) { output ->
+                                    if (output == "__CLEAR__") lines.clear()
+                                    else if (output.isNotEmpty()) lines.addAll(output.lines())
+                                    running = false
+                                }
                             }
                         }.padding(start = 12.dp))
                     }
+                    Text("12s timeout  ·  64 KB output cap  ·  working directory persists", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 6.dp))
                 }
-                "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Live transport diagnostics are available through the terminal command: network.\n\nNEXUS only inspects the device's current connection. It does not scan networks without explicit implementation and permission.", Modifier.weight(1f))
+                "NETWORK" -> ModulePanel("NETWORK INTELLIGENCE", "Run 'network', 'ip addr' or 'ip route' in COMMAND. Android may restrict access to some interface and radio details.", Modifier.weight(1f))
                 "FORGE" -> ModulePanel("FORGE WORKSPACE", "Code editor and project workspace — planned module.\n\nLua runtime integration is a next milestone.", Modifier.weight(1f))
-                else -> ModulePanel("SYSTEM STATUS", "Use terminal commands:\n\ndevice  — device and Android build info\nstorage — data partition capacity\nnetwork — active network transport", Modifier.weight(1f))
+                else -> ModulePanel("SYSTEM STATUS", "Run 'device', 'memory', 'battery', 'storage', 'cpu' or 'props' in COMMAND for live device information.", Modifier.weight(1f))
             }
             Spacer(Modifier.height(12.dp))
-            Text("NEXUS // EXIRE LABS                                      BUILD 0001", color = Muted, fontSize = 8.sp, letterSpacing = .7.sp)
+            Text("NEXUS // EXIRE LABS                                      BUILD 0002", color = Muted, fontSize = 8.sp, letterSpacing = .7.sp)
         }
     }
 }
