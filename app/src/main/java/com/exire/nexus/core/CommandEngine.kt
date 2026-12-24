@@ -7,23 +7,25 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/**
- * Real Android system-shell command runner. Commands execute as the NEXUS app UID,
- * never as root. Each command starts a fresh shell process; cd persists in this class.
- */
+/** Persistent pipe-backed Android shell. Runs as the app UID, never root. */
 class CommandEngine(private val context: Context) {
-    private var workingDirectory: File = context.filesDir
-    val promptPath: String get() = workingDirectory.absolutePath
+    private var shellProcess: Process? = null
+    private var shellInput: java.io.BufferedWriter? = null
+    private var outputQueue = LinkedBlockingQueue<String>()
+    @Volatile private var currentDirectory = context.filesDir.absolutePath
+    val promptPath: String get() = currentDirectory
 
+    @Synchronized
     fun execute(raw: String): String {
         val input = raw.trim()
         if (input.isEmpty()) return ""
-        val command = input.substringBefore(' ').lowercase()
-        if (command == "cd" || input.startsWith("cd ")) return changeDirectory(input)
-        return when (command) {
+        return when (input.substringBefore(' ').lowercase()) {
             "help" -> helpText()
             "device" -> deviceInfo()
             "network" -> networkInfo()
@@ -37,64 +39,99 @@ class CommandEngine(private val context: Context) {
         }
     }
 
-    private fun runShell(command: String): String {
-        val outputFile = File(context.cacheDir, "shell-${System.nanoTime()}.txt")
-        var process: Process? = null
-        return try {
-            process = ProcessBuilder("/system/bin/sh", "-c", command)
-                .directory(workingDirectory)
-                .redirectErrorStream(true)
-                .redirectOutput(outputFile)
-                .start()
-            if (!process.waitFor(12, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                "ERROR: command timed out after 12 seconds"
-            } else {
-                val bytes = outputFile.inputStream().use { stream ->
-                    val buffer = ByteArray(65537)
-                    var count = 0
-                    while (count < buffer.size) {
-                        val read = stream.read(buffer, count, buffer.size - count)
-                        if (read < 0) break
-                        count += read
-                    }
-                    buffer.copyOf(count)
+    private fun startShell() {
+        val process = ProcessBuilder("/system/bin/sh")
+            .directory(File(currentDirectory).takeIf { it.isDirectory } ?: context.filesDir)
+            .redirectErrorStream(true).start()
+        shellProcess = process
+        shellInput = process.outputStream.bufferedWriter(Charsets.UTF_8)
+        outputQueue = LinkedBlockingQueue()
+        val queue = outputQueue
+        Thread({
+            try {
+                BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { reader ->
+                    while (true) queue.put(reader.readLine() ?: break)
                 }
-                val truncated = bytes.size > 65536
-                val result = String(bytes.copyOf(minOf(bytes.size, 65536)), Charsets.UTF_8).trimEnd()
-                buildString {
-                    if (result.isNotEmpty()) append(result)
-                    if (truncated) { if (isNotEmpty()) append('\n'); append("[output truncated at 64 KB]") }
-                    if (isNotEmpty()) append('\n')
-                    append("[exit ${process.exitValue()}]")
+            } catch (_: Exception) {
+            } finally {
+                queue.offer(END_OF_STREAM)
+            }
+        }, "NEXUS-shell-output").apply { isDaemon = true; start() }
+    }
+
+    private fun runShell(command: String): String {
+        return try {
+            if (shellProcess?.isAlive != true || shellInput == null) startShell()
+            val marker = "__NEXUS_${System.nanoTime()}__"
+            val writer = shellInput ?: return "ERROR: shell session unavailable"
+            writer.write(command)
+            writer.newLine()
+            writer.write("printf '\\n%s|%s|%s\\n' '$marker' \\"\\$?\\" \\"\\$PWD\\"")
+            writer.newLine()
+            writer.flush()
+
+            val output = StringBuilder()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+            while (true) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) {
+                    stopShell()
+                    return "ERROR: command timed out after 12 seconds; shell session reset"
+                }
+                val line = outputQueue.poll(remaining, TimeUnit.NANOSECONDS)
+                    ?: run {
+                        stopShell()
+                        return "ERROR: command timed out after 12 seconds; shell session reset"
+                    }
+                if (line == END_OF_STREAM) {
+                    stopShell()
+                    return (output.toString().trimEnd() + "\\n[shell exited; next command starts a new session]").trim()
+                }
+                if (line.startsWith("$marker|")) {
+                    val meta = line.removePrefix("$marker|")
+                    val exitCode = meta.substringBefore('|').toIntOrNull() ?: 0
+                    currentDirectory = meta.substringAfter('|', currentDirectory).ifBlank { currentDirectory }
+                    return buildString {
+                        if (output.isNotEmpty()) append(output)
+                        if (output.length >= MAX_OUTPUT) {
+                            if (isNotEmpty()) append('\\n')
+                            append("[output truncated at 64 KB]")
+                        }
+                        if (isNotEmpty()) append('\\n')
+                        append("[exit $exitCode]")
+                    }
+                }
+                if (output.length < MAX_OUTPUT) {
+                    if (output.isNotEmpty()) output.append('\\n')
+                    output.append(line.take(MAX_OUTPUT - output.length))
                 }
             }
+            ""
         } catch (e: Exception) {
+            stopShell()
             "ERROR: ${e.javaClass.simpleName}: ${e.message ?: "shell execution failed"}"
-        } finally {
-            process?.destroy()
-            outputFile.delete()
         }
     }
 
-    private fun changeDirectory(input: String): String {
-        val target = input.removePrefix("cd").trim().ifEmpty { context.filesDir.absolutePath }
-        val candidate = if (target.startsWith("/")) File(target) else File(workingDirectory, target)
-        val resolved = try { candidate.canonicalFile } catch (_: Exception) { candidate }
-        if (!resolved.exists()) return "cd: no such directory: $target"
-        if (!resolved.isDirectory) return "cd: not a directory: $target"
-        workingDirectory = resolved
-        return ""
+    @Synchronized fun close() = stopShell()
+
+    private fun stopShell() {
+        try { shellInput?.close() } catch (_: Exception) {}
+        shellInput = null
+        shellProcess?.destroyForcibly()
+        shellProcess = null
+        outputQueue.clear()
     }
 
     private fun helpText() = """
-        NEXUS // ANDROID SHELL
-        Any command is passed to /system/bin/sh.
-        help       This command index
-        cd [path]  Change working directory (persists)
-        pwd        Current directory
+        NEXUS // PERSISTENT ANDROID SHELL
+        Commands share one long-lived /system/bin/sh session.
+        help       Command index
+        cd [path]  Change directory (persists)
+        pwd        Current working directory
+        export     Environment variables persist
+        alias      Shell aliases persist
         ls         List files
-        whoami     App process identity
         id         UID and groups
         uname -a   Kernel and architecture
         getprop    Android system properties
@@ -109,23 +146,24 @@ class CommandEngine(private val context: Context) {
         props      Android system properties
 
         Commands run as NEXUS, not root. Android sandbox restrictions apply.
-        Each command starts a fresh shell; cd persists. 12s timeout, 64 KB output cap.
+        Session persists until app closes or shell resets.
+        12s command timeout, 64 KB output cap. No PTY/job control yet.
     """.trimIndent()
 
     private fun deviceInfo() =
-        "DEVICE\nManufacturer: ${Build.MANUFACTURER}\nBrand: ${Build.BRAND}\nModel: ${Build.MODEL}\nDevice: ${Build.DEVICE}\nProduct: ${Build.PRODUCT}\nBoard: ${Build.BOARD}\nAndroid: ${Build.VERSION.RELEASE}\nSDK: ${Build.VERSION.SDK_INT}\nBuild: ${Build.DISPLAY}\nSecurity patch: ${Build.VERSION.SECURITY_PATCH}\nABI: ${Build.SUPPORTED_ABIS.joinToString()}"
+        "DEVICE\\nManufacturer: ${Build.MANUFACTURER}\\nBrand: ${Build.BRAND}\\nModel: ${Build.MODEL}\\nDevice: ${Build.DEVICE}\\nProduct: ${Build.PRODUCT}\\nBoard: ${Build.BOARD}\\nAndroid: ${Build.VERSION.RELEASE}\\nSDK: ${Build.VERSION.SDK_INT}\\nBuild: ${Build.DISPLAY}\\nSecurity patch: ${Build.VERSION.SECURITY_PATCH}\\nABI: ${Build.SUPPORTED_ABIS.joinToString()}"
 
     private fun cpuInfo(): String {
         val model = File("/proc/cpuinfo").takeIf { it.canRead() }?.useLines { lines ->
             lines.firstOrNull { it.startsWith("model name") || it.startsWith("Hardware") || it.startsWith("Processor") }?.substringAfter(':')?.trim()
         } ?: "Not exposed by kernel"
-        return "CPU\nModel: $model\nCores available to app: ${Runtime.getRuntime().availableProcessors()}\nArchitecture: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}"
+        return "CPU\\nModel: $model\\nCores available to app: ${Runtime.getRuntime().availableProcessors()}\\nArchitecture: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}"
     }
 
     private fun memoryInfo(): String {
         val lines = File("/proc/meminfo").takeIf { it.canRead() }?.readLines().orEmpty()
         val selected = lines.filter { it.startsWith("MemTotal:") || it.startsWith("MemAvailable:") || it.startsWith("SwapTotal:") || it.startsWith("SwapFree:") }
-        return "MEMORY\n" + selected.ifEmpty { listOf("Kernel memory statistics unavailable") }.joinToString("\n")
+        return "MEMORY\\n" + selected.ifEmpty { listOf("Kernel memory statistics unavailable") }.joinToString("\\n")
     }
 
     private fun batteryInfo(): String {
@@ -139,19 +177,19 @@ class CommandEngine(private val context: Context) {
             BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not charging"
             else -> "Unknown"
         }
-        return "BATTERY\nLevel: ${if (level >= 0) "$level%" else "Unavailable"}\nStatus: $state"
+        return "BATTERY\\nLevel: ${if (level >= 0) "$level%" else "Unavailable"}\\nStatus: $state"
     }
 
     private fun storageInfo(): String {
         val stat = StatFs(Environment.getDataDirectory().path)
         val app = StatFs(context.filesDir.path)
-        return "STORAGE\nData total: ${stat.totalBytes / 1048576} MB\nData available: ${stat.availableBytes / 1048576} MB\nApp files available: ${app.availableBytes / 1048576} MB"
+        return "STORAGE\\nData total: ${stat.totalBytes / 1048576} MB\\nData available: ${stat.availableBytes / 1048576} MB\\nApp files available: ${app.availableBytes / 1048576} MB"
     }
 
     private fun networkInfo(): String {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = manager.activeNetwork ?: return "NETWORK\nNo active network"
-        val caps = manager.getNetworkCapabilities(network) ?: return "NETWORK\nCapabilities unavailable"
+        val network = manager.activeNetwork ?: return "NETWORK\\nNo active network"
+        val caps = manager.getNetworkCapabilities(network) ?: return "NETWORK\\nCapabilities unavailable"
         val transports = buildList {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi-Fi")
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("Cellular")
@@ -159,6 +197,11 @@ class CommandEngine(private val context: Context) {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("VPN")
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("Bluetooth")
         }.ifEmpty { listOf("Other") }
-        return "NETWORK\nConnected: yes\nTransport: ${transports.joinToString()}\nInternet capability: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}\nValidated internet: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}\nMetered: ${manager.isActiveNetworkMetered}"
+        return "NETWORK\\nConnected: yes\\nTransport: ${transports.joinToString()}\\nInternet capability: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}\\nValidated internet: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}\\nMetered: ${manager.isActiveNetworkMetered}"
+    }
+
+    companion object {
+        private const val MAX_OUTPUT = 65536
+        private const val END_OF_STREAM = "\\u0000NEXUS_EOF"
     }
 }
