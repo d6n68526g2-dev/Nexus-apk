@@ -152,19 +152,19 @@ class CommandEngine(private val context: Context) {
     """.trimIndent()
 
     private fun deviceInfo() =
-        "DEVICE\\nManufacturer: ${Build.MANUFACTURER}\\nBrand: ${Build.BRAND}\\nModel: ${Build.MODEL}\\nDevice: ${Build.DEVICE}\\nProduct: ${Build.PRODUCT}\\nBoard: ${Build.BOARD}\\nAndroid: ${Build.VERSION.RELEASE}\\nSDK: ${Build.VERSION.SDK_INT}\\nBuild: ${Build.DISPLAY}\\nSecurity patch: ${Build.VERSION.SECURITY_PATCH}\\nABI: ${Build.SUPPORTED_ABIS.joinToString()}"
+        "DEVICE\nManufacturer: ${Build.MANUFACTURER}\nBrand: ${Build.BRAND}\nModel: ${Build.MODEL}\nDevice: ${Build.DEVICE}\nProduct: ${Build.PRODUCT}\nBoard: ${Build.BOARD}\nAndroid: ${Build.VERSION.RELEASE}\nSDK: ${Build.VERSION.SDK_INT}\nBuild: ${Build.DISPLAY}\nSecurity patch: ${Build.VERSION.SECURITY_PATCH}\nABI: ${Build.SUPPORTED_ABIS.joinToString()}"
 
     private fun cpuInfo(): String {
         val model = File("/proc/cpuinfo").takeIf { it.canRead() }?.useLines { lines ->
             lines.firstOrNull { it.startsWith("model name") || it.startsWith("Hardware") || it.startsWith("Processor") }?.substringAfter(':')?.trim()
         } ?: "Not exposed by kernel"
-        return "CPU\\nModel: $model\\nCores available to app: ${Runtime.getRuntime().availableProcessors()}\\nArchitecture: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}"
+        return "CPU\nModel: $model\nCores available to app: ${Runtime.getRuntime().availableProcessors()}\nArchitecture: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}"
     }
 
     private fun memoryInfo(): String {
         val lines = File("/proc/meminfo").takeIf { it.canRead() }?.readLines().orEmpty()
         val selected = lines.filter { it.startsWith("MemTotal:") || it.startsWith("MemAvailable:") || it.startsWith("SwapTotal:") || it.startsWith("SwapFree:") }
-        return "MEMORY\\n" + selected.ifEmpty { listOf("Kernel memory statistics unavailable") }.joinToString("\n")
+        return "MEMORY\n" + selected.ifEmpty { listOf("Kernel memory statistics unavailable") }.joinToString("\n")
     }
 
     private fun batteryInfo(): String {
@@ -178,19 +178,19 @@ class CommandEngine(private val context: Context) {
             BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Not charging"
             else -> "Unknown"
         }
-        return "BATTERY\\nLevel: ${if (level >= 0) "$level%" else "Unavailable"}\\nStatus: $state"
+        return "BATTERY\nLevel: ${if (level >= 0) "$level%" else "Unavailable"}\nStatus: $state"
     }
 
     private fun storageInfo(): String {
         val stat = StatFs(Environment.getDataDirectory().path)
         val app = StatFs(context.filesDir.path)
-        return "STORAGE\\nData total: ${stat.totalBytes / 1048576} MB\\nData available: ${stat.availableBytes / 1048576} MB\\nApp files available: ${app.availableBytes / 1048576} MB"
+        return "STORAGE\nData total: ${stat.totalBytes / 1048576} MB\nData available: ${stat.availableBytes / 1048576} MB\nApp files available: ${app.availableBytes / 1048576} MB"
     }
 
     private fun networkInfo(): String {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = manager.activeNetwork ?: return "NETWORK\\nNo active network"
-        val caps = manager.getNetworkCapabilities(network) ?: return "NETWORK\\nCapabilities unavailable"
+        val network = manager.activeNetwork ?: return "NETWORK\nNo active network"
+        val caps = manager.getNetworkCapabilities(network) ?: return "NETWORK\nCapabilities unavailable"
         val transports = buildList {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi-Fi")
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("Cellular")
@@ -198,17 +198,43 @@ class CommandEngine(private val context: Context) {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("VPN")
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("Bluetooth")
         }.ifEmpty { listOf("Other") }
-        return "NETWORK\\nConnected: yes\\nTransport: ${transports.joinToString()}\\nInternet capability: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}\\nValidated internet: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}\\nMetered: ${manager.isActiveNetworkMetered}"
+        return "NETWORK\nConnected: yes\nTransport: ${transports.joinToString()}\nInternet capability: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}\nValidated internet: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}\nMetered: ${manager.isActiveNetworkMetered}"
     }
 
 
-    fun systemSnapshot(): String = listOf(
-        deviceInfo(), cpuInfo(), memoryInfo(), batteryInfo(), storageInfo()
-    ).joinToString("\\n\\n")
+    fun systemSnapshot(): String {
+        val runtime = Runtime.getRuntime()
+        val processMemory = (runtime.totalMemory() - runtime.freeMemory()) / 1048576
+        val processMax = runtime.maxMemory() / 1048576
+        val uptime = android.os.SystemClock.elapsedRealtime() / 1000
+        val load = File("/proc/loadavg").takeIf { it.canRead() }?.readText()?.trim() ?: "Unavailable"
+        val app = context.applicationInfo
+        val appUid = android.os.Process.myUid()
+        val appInfo = "APP RUNTIME\nPackage: ${context.packageName}\nUID: $appUid\nPID: ${android.os.Process.myPid()}\nApp heap used: $processMemory MB\nApp heap limit: $processMax MB\nDevice uptime: ${uptime / 3600}h ${(uptime % 3600) / 60}m\nProcess state: active\nData directory: ${app.dataDir}"
+        return listOf(deviceInfo(), cpuInfo(), memoryInfo(), batteryInfo(), storageInfo(), appInfo, "SYSTEM LOAD\nLoad average: $load").joinToString("\n\n")
+    }
 
+    fun networkProbe(hostInput: String, mode: String): String {
+        val host = hostInput.trim().removePrefix("https://").removePrefix("http://").substringBefore('/')
+        if (!host.matches(Regex("[A-Za-z0-9.-]{1,253}")) || host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
+            return "ERROR: enter a valid hostname or IP address"
+        }
+        return when (mode.lowercase()) {
+            "ping" -> runShell("ping -c 4 '$host'")
+            "dns" -> try {
+                val started = System.nanoTime()
+                val addresses = java.net.InetAddress.getAllByName(host)
+                val elapsed = (System.nanoTime() - started) / 1_000_000
+                "DNS LOOKUP\nHost: $host\nResolved in: ${elapsed} ms\nAddresses:\n" + addresses.joinToString("\n") { "  ${it.hostAddress}" }
+            } catch (e: Exception) {
+                "DNS LOOKUP FAILED\nHost: $host\n${e.message ?: e.javaClass.simpleName}"
+            }
+            else -> "ERROR: unknown network probe"
+        }
+    }
     fun networkDetails(): String {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = manager.activeNetwork ?: return "NETWORK\\nNo active network"
+        val network = manager.activeNetwork ?: return "NETWORK\nNo active network"
         val caps = manager.getNetworkCapabilities(network)
         val props: LinkProperties? = manager.getLinkProperties(network)
         val transports = caps?.let {
@@ -220,20 +246,20 @@ class CommandEngine(private val context: Context) {
                 if (it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("Bluetooth")
             }.ifEmpty { listOf("Other") }
         } ?: listOf("Unknown")
-        val addresses = props?.linkAddresses?.map { it.address.hostAddress }?.joinToString("\\n  ") ?: "Unavailable"
-        val dns = props?.dnsServers?.mapNotNull { it.hostAddress }?.joinToString("\\n  ") ?: "Unavailable"
+        val addresses = props?.linkAddresses?.map { it.address.hostAddress }?.joinToString("\n  ") ?: "Unavailable"
+        val dns = props?.dnsServers?.mapNotNull { it.hostAddress }?.joinToString("\n  ") ?: "Unavailable"
         val gateway = props?.routes?.firstOrNull { it.destination.prefixLength == 0 }?.gateway?.hostAddress ?: "Unavailable"
         return buildString {
-            append("NETWORK INTELLIGENCE\\n")
-            append("Connected: ${if (caps != null) "yes" else "unknown"}\\n")
-            append("Transport: ${transports.joinToString()}\\n")
-            append("Interface: ${props?.interfaceName ?: "Unavailable"}\\n")
-            append("Internet validated: ${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ?: false}\\n")
-            append("Metered: ${manager.isActiveNetworkMetered}\\n")
-            append("IP addresses:\\n  $addresses\\n")
-            append("Default gateway: $gateway\\n")
-            append("DNS servers:\\n  $dns\\n")
-            append("\\nUse COMMAND for ping, traceroute (if available), ip addr, ip route and nslookup.")
+            append("NETWORK INTELLIGENCE\n")
+            append("Connected: ${if (caps != null) "yes" else "unknown"}\n")
+            append("Transport: ${transports.joinToString()}\n")
+            append("Interface: ${props?.interfaceName ?: "Unavailable"}\n")
+            append("Internet validated: ${caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ?: false}\n")
+            append("Metered: ${manager.isActiveNetworkMetered}\n")
+            append("IP addresses:\n  $addresses\n")
+            append("Default gateway: $gateway\n")
+            append("DNS servers:\n  $dns\n")
+            append("\nUse COMMAND for ping, traceroute (if available), ip addr, ip route and nslookup.")
         }
     }
 
