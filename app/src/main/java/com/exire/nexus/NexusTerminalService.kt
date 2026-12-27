@@ -61,6 +61,7 @@ class NexusTerminalService : Service() {
     fun promptPath() = engine.promptPath
     fun networkDetails() = engine.networkDetails()
     fun systemSnapshot() = engine.systemSnapshot()
+    fun networkProbe(host: String, mode: String) = engine.networkProbe(host, mode)
 
     @Synchronized fun listProjectFiles(): List<String> =
         workspace.listFiles()?.filter { it.isFile && it.extension == "sh" }?.map { it.name }?.sorted().orEmpty()
@@ -74,6 +75,11 @@ class NexusTerminalService : Service() {
         val file = safeProjectFile(name) ?: return "Invalid filename. Use letters, numbers, _ or -."
         return try { file.writeText(content); "Saved ${file.name}" }
         catch (e: Exception) { "Save failed: ${e.message ?: e.javaClass.simpleName}" }
+    }
+
+    @Synchronized fun deleteProject(name: String): String {
+        val file = safeProjectFile(name) ?: return "Invalid filename"
+        return if (file.isFile && file.delete()) "Deleted ${file.name}" else "File not found"
     }
 
     fun runProject(name: String): String {
