@@ -78,6 +78,14 @@ class MainActivity : ComponentActivity() {
                         }
                         onResult(result)
                     }
+                },
+                runNetworkProbe = { host, mode, onResult ->
+                    lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            terminalService?.networkProbe(host, mode) ?: "ERROR: terminal service is not connected"
+                        }
+                        onResult(result)
+                    }
                 }
             )
         }
@@ -116,7 +124,8 @@ private fun NexusApp(
     service: NexusTerminalService?,
     startBackground: () -> Unit,
     runCommand: (String, (String) -> Unit) -> Unit,
-    runProject: (String, (String) -> Unit) -> Unit
+    runProject: (String, (String) -> Unit) -> Unit,
+    runNetworkProbe: (String, String, (String) -> Unit) -> Unit
 ) {
     var selected by remember { mutableStateOf("COMMAND") }
     var command by remember { mutableStateOf("") }
@@ -142,7 +151,7 @@ private fun NexusApp(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("NEXUS", color = White, fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-                    Text("MOBILE CYBERDECK  /  CORE 0.3.0", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                    Text("MOBILE CYBERDECK  /  CORE 0.4.0", color = Muted, fontSize = 9.sp, letterSpacing = 1.5.sp)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(if (service != null) "● SERVICE READY" else "● SERVICE OFFLINE", color = if (service != null) Green else Color(0xFFFFC66D), fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -201,15 +210,11 @@ private fun NexusApp(
                     Spacer(Modifier.height(7.dp))
                     ActionButton(if (service?.isForegroundActive == true) "BACKGROUND SERVICE ACTIVE" else "KEEP TERMINAL ALIVE", startBackground, enabled = service?.isForegroundActive != true)
                 }
-                "NETWORK" -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("NETWORK INTELLIGENCE", color = Purple, fontSize = 10.sp, modifier = Modifier.weight(1f))
-                        Text("REFRESH", color = Purple, fontSize = 10.sp, modifier = Modifier.clickable { refreshKey++ }.padding(6.dp))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    InfoPanel(networkText, Modifier.weight(1f))
-                    Text("More probes: ping, ip addr, ip route and nslookup from COMMAND. Android may limit interface visibility.", color = Muted, fontSize = 9.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 8.dp))
-                }
+                "NETWORK" -> NetworkWorkspace(
+                    details = networkText,
+                    refresh = { refreshKey++ },
+                    runProbe = runNetworkProbe
+                )
                 "FORGE" -> ForgeWorkspace(service, runProject)
                 else -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -221,8 +226,56 @@ private fun NexusApp(
                 }
             }
             Spacer(Modifier.height(9.dp))
-            Text("NEXUS // EXIRE LABS                                      BUILD 0003", color = Muted, fontSize = 8.sp, letterSpacing = .7.sp)
+            Text("NEXUS // EXIRE LABS                                      BUILD 0004", color = Muted, fontSize = 8.sp, letterSpacing = .7.sp)
         }
+    }
+}
+
+
+@Composable
+private fun NetworkWorkspace(
+    details: String,
+    refresh: () -> Unit,
+    runProbe: (String, String, (String) -> Unit) -> Unit
+) {
+    var host by remember { mutableStateOf("example.com") }
+    var probeOutput by remember { mutableStateOf("Run DNS LOOKUP to resolve a hostname or PING to test reachability.") }
+    var probing by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("NETWORK INTELLIGENCE", color = Purple, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("Connection inspection and reachability tools", color = Muted, fontSize = 9.sp)
+            }
+            Text("REFRESH", color = Purple, fontSize = 10.sp, modifier = Modifier.clickable(onClick = refresh).padding(6.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+        InfoPanel(details, Modifier.weight(1f))
+        Spacer(Modifier.height(8.dp))
+        Text("ACTIVE PROBES", color = Purple, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        BasicTextField(
+            value = host,
+            onValueChange = { host = it },
+            modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(8.dp)).padding(11.dp),
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(color = White, fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+            decorationBox = { inner -> if (host.isEmpty()) Text("Hostname or IP address", color = Muted, fontSize = 12.sp); inner() }
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton(if (probing) "WORKING…" else "DNS LOOKUP", {
+                probing = true
+                runProbe(host, "dns") { result -> probeOutput = result; probing = false }
+            }, enabled = !probing && host.isNotBlank())
+            ActionButton(if (probing) "WORKING…" else "PING x4", {
+                probing = true
+                runProbe(host, "ping") { result -> probeOutput = result; probing = false }
+            }, enabled = !probing && host.isNotBlank())
+        }
+        Spacer(Modifier.height(7.dp))
+        InfoPanel(probeOutput, Modifier.heightIn(min = 70.dp, max = 150.dp))
+        Text("DNS uses Android's resolver. Ping uses the device's available ping utility. Results depend on network and OS restrictions.", color = Muted, fontSize = 8.sp, lineHeight = 12.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
