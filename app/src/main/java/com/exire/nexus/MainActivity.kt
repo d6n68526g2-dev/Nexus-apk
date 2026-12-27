@@ -267,11 +267,11 @@ private fun NetworkWorkspace(
             ActionButton(if (probing) "WORKING…" else "DNS LOOKUP", {
                 probing = true
                 runProbe(host, "dns") { result -> probeOutput = result; probing = false }
-            }, enabled = !probing && host.isNotBlank())
+            }, enabled = !probing && host.isNotBlank(), modifier = Modifier.weight(1f))
             ActionButton(if (probing) "WORKING…" else "PING x4", {
                 probing = true
                 runProbe(host, "ping") { result -> probeOutput = result; probing = false }
-            }, enabled = !probing && host.isNotBlank())
+            }, enabled = !probing && host.isNotBlank(), modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(7.dp))
         InfoPanel(probeOutput, Modifier.heightIn(min = 70.dp, max = 150.dp))
@@ -305,6 +305,11 @@ private fun ForgeWorkspace(service: NexusTerminalService?, runProject: (String, 
                 status = service?.saveProject(fileName, code) ?: "Terminal service unavailable"
                 running = true
                 runProject(fileName) { result -> output = result; running = false }
+            }.padding(8.dp))
+            Text("DELETE", color = Color(0xFFFF7777), fontSize = 10.sp, modifier = Modifier.clickable {
+                status = service?.deleteProject(fileName) ?: "Terminal service unavailable"
+                output = ""
+                reload()
             }.padding(8.dp))
         }
         Spacer(Modifier.height(7.dp))
@@ -342,8 +347,8 @@ private fun InfoPanel(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ActionButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    Box(Modifier.fillMaxWidth().background(if (enabled) Purple.copy(alpha = .22f) else Panel, RoundedCornerShape(9.dp))
+private fun ActionButton(label: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().background(if (enabled) Purple.copy(alpha = .22f) else Panel, RoundedCornerShape(9.dp))
         .clickable(enabled = enabled, onClick = onClick).padding(12.dp), contentAlignment = Alignment.Center) {
         Text(label, color = if (enabled) White else Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
