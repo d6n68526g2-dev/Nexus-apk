@@ -200,7 +200,7 @@ private fun NexusApp(
                                     running = true
                                     runCommand(input) { output ->
                                         if (output == "__CLEAR__") lines.clear()
-                                        else if (output.isNotEmpty()) lines.addAll(output.lines())
+                                        else if (output.isNotEmpty()) lines.addAll(output.forDisplay().lines())
                                         running = false
                                     }
                                 }
@@ -330,18 +330,21 @@ private fun ForgeWorkspace(service: NexusTerminalService?, runProject: (String, 
         Text(status, color = Muted, fontSize = 9.sp, modifier = Modifier.padding(top = 6.dp))
         if (output.isNotEmpty()) {
             Text("RUN OUTPUT", color = Purple, fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp))
-            Text(output.take(1800), color = White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp,
+            Text(output.forDisplay().take(1800), color = White, fontFamily = FontFamily.Monospace, fontSize = 9.sp, lineHeight = 13.sp,
                 modifier = Modifier.fillMaxWidth().heightIn(max = 90.dp).background(Panel, RoundedCornerShape(8.dp)).padding(8.dp))
         }
         Text("Shell scripts run as the NEXUS app UID — not root. No Lua runtime yet.", color = Muted, fontSize = 8.sp, modifier = Modifier.padding(top = 5.dp))
     }
 }
 
+private fun String.forDisplay(): String =
+    replace("\\n", "\n").replace("\\r", "\n")
+
 @Composable
 private fun InfoPanel(text: String, modifier: Modifier = Modifier) {
     LazyColumn(modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(12.dp)) {
         item {
-            Text(text, color = White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 16.sp)
+            Text(text.forDisplay(), color = White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 16.sp)
         }
     }
 }
